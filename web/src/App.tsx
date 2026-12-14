@@ -25,6 +25,7 @@ import {
   generateQuestion,
   getFunnyTitle,
 } from './utils/quiz';
+import { generateShareCardFile } from './utils/shareCard';
 
 const MARATHON_BEST_KEY = 'oz_agregat_saris_marathon_best';
 const OZ_AGREGAT_FB_URL = 'https://www.facebook.com/OZagregat';
@@ -220,8 +221,34 @@ export default function App() {
   const handleShareInstagram = async () => {
     const text = buildShareText(mode, score, totalForMode, funnyTitle);
     await copyText(text);
+
+    const file = await generateShareCardFile(mode, score, totalForMode, funnyTitle);
+    if (file && navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({
+          files: [file],
+          title: 'Šarišský kvíz | OZ Agregát',
+          text,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+
+    if (file) {
+      const url = URL.createObjectURL(file);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = file.name;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
     setIgCopied(true);
-    setTimeout(() => setIgCopied(false), 4000);
+    setTimeout(() => setIgCopied(false), 5000);
   };
 
   const openReportModal = (entry: DictionaryEntry | null) => {
@@ -594,13 +621,13 @@ export default function App() {
                   className="py-3 px-4 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] hover:opacity-95 active:scale-[0.99] text-white font-semibold flex items-center justify-center gap-2 transition-all shadow-sm"
                 >
                   <Instagram className="w-4 h-4" />
-                  <span>{igCopied ? 'Text skopírovaný!' : 'Zdieľať na Instagram'}</span>
+                  <span>{igCopied ? 'Obrázok stiahnutý!' : 'Zdieľať na Instagram'}</span>
                 </button>
               </div>
 
               {igCopied && (
                 <p className="text-xs text-saris-indigo bg-saris-indigo/10 rounded-xl px-3 py-2">
-                  Výsledok máš v schránke — stačí ho vložiť do Instagram Story, príspevku alebo správy.
+                  Obrázok výsledku sa stiahol a text je v schránke — nahraj kartu do Instagram Story alebo príspevku.
                 </p>
               )}
 
