@@ -13,17 +13,20 @@ import {
   HelpCircle,
   Instagram,
   RotateCcw,
+  Search,
   Share2,
   Sparkles,
   X,
   Zap,
 } from 'lucide-react';
-import { DictionaryEntry, GameMode, QuizQuestion } from './types';
+import { DictionaryEntry, Difficulty, GameMode, QuizQuestion } from './types';
 import {
   buildDictionaryIndex,
   buildShareText,
   generateQuestion,
   getFunnyTitle,
+  normalizeForSearch,
+  POS_LABELS,
 } from './utils/quiz';
 import { generateShareCardFile } from './utils/shareCard';
 
@@ -40,7 +43,18 @@ const REPORT_REASONS = [
   'Iný problém',
 ] as const;
 
-type Screen = 'home' | 'quiz' | 'result';
+type Screen = 'home' | 'dictionary' | 'quiz' | 'result';
+
+const SEARCH_POS_FILTERS = [
+  { id: 'all', label: 'Všetko' },
+  { id: 'm', label: 'Podst. (m.)' },
+  { id: 'ž', label: 'Podst. (ž.)' },
+  { id: 's', label: 'Podst. (s.)' },
+  { id: 'nd', label: 'Slovesá (nd)' },
+  { id: 'dk', label: 'Slovesá (dk)' },
+  { id: 'príd.', label: 'Príd. mená' },
+  { id: 'prísl.', label: 'Príslovky' },
+] as const;
 
 export default function App() {
   const [entries, setEntries] = useState<DictionaryEntry[]>([]);
@@ -49,6 +63,10 @@ export default function App() {
 
   const [screen, setScreen] = useState<Screen>('home');
   const [mode, setMode] = useState<GameMode>('sprint');
+  const [difficulty, setDifficulty] = useState<Difficulty>('common');
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchPos, setSearchPos] = useState<string>('all');
 
   const [question, setQuestion] = useState<QuizQuestion | null>(null);
   const [usedWords, setUsedWords] = useState<Set<string>>(() => new Set());
@@ -94,10 +112,38 @@ export default function App() {
 
   const dictIndex = useMemo(() => buildDictionaryIndex(entries), [entries]);
 
+  const searchResults = useMemo(() => {
+    const q = normalizeForSearch(searchQuery.trim());
+    const pool =
+      searchPos === 'all' ? entries : entries.filter((entry) => entry.pos === searchPos);
+
+    if (!q) {
+      return { total: pool.length, items: pool.slice(0, 40) };
+    }
+
+    const exactOrPrefix: DictionaryEntry[] = [];
+    const substringMatches: DictionaryEntry[] = [];
+
+    for (const entry of pool) {
+      const w = normalizeForSearch(entry.word);
+      const m = normalizeForSearch(entry.meaning);
+      const ex = normalizeForSearch(entry.example);
+
+      if (w.startsWith(q) || m.startsWith(q)) {
+        exactOrPrefix.push(entry);
+      } else if (w.includes(q) || m.includes(q) || ex.includes(q)) {
+        substringMatches.push(entry);
+      }
+    }
+
+    const combined = [...exactOrPrefix, ...substringMatches];
+    return { total: combined.length, items: combined.slice(0, 50) };
+  }, [entries, searchQuery, searchPos]);
+
   const startGame = useCallback(
     (selectedMode: GameMode) => {
       const freshUsed = new Set<string>();
-      const firstQ = generateQuestion(dictIndex, selectedMode, freshUsed);
+      const firstQ = generateQuestion(dictIndex, selectedMode, freshUsed, difficulty);
       if (!firstQ) return;
 
       setMode(selectedMode);
@@ -111,7 +157,7 @@ export default function App() {
       setCopied(false);
       setScreen('quiz');
     },
-    [dictIndex]
+    [dictIndex, difficulty]
   );
 
   const finishGame = useCallback(
@@ -157,7 +203,7 @@ export default function App() {
       return;
     }
 
-    const nextQ = generateQuestion(dictIndex, mode, usedWords);
+    const nextQ = generateQuestion(dictIndex, mode, usedWords, difficulty);
     if (!nextQ) {
       finishGame(score, mode);
       return;
@@ -166,7 +212,18 @@ export default function App() {
     setQuestion(nextQ);
     setSelectedIdx(null);
     setQuestionNum((n) => n + 1);
-  }, [selectedIdx, question, mode, lives, questionNum, score, finishGame, dictIndex, usedWords]);
+  }, [
+    selectedIdx,
+    question,
+    mode,
+    lives,
+    questionNum,
+    score,
+    finishGame,
+    dictIndex,
+    usedWords,
+    difficulty,
+  ]);
 
   // Keyboard shortcuts: A/B/C or 1/2/3 to answer, Enter/Space for next
   useEffect(() => {
@@ -305,6 +362,40 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col justify-between px-4 py-6 sm:py-10">
       <main className="w-full max-w-lg mx-auto flex-1 flex flex-col justify-center">
+        {(screen === 'home' || screen === 'dictionary') && (
+          <nav
+            className="flex items-center justify-center mb-6"
+            aria-label="Hlavná navigácia"
+          >
+            <div className="inline-flex p-1 rounded-2xl bg-saris-sand border border-stone-200/80 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setScreen('home')}
+                className={`px-5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${
+                  screen === 'home'
+                    ? 'bg-white text-saris-ink shadow-sm'
+                    : 'text-saris-muted hover:text-saris-ink'
+                }`}
+              >
+                <Zap className="w-4 h-4 text-saris-terracotta" />
+                <span>Kvíz</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreen('dictionary')}
+                className={`px-5 py-2 rounded-xl text-sm font-semibold transition-all flex items-center gap-2 ${
+                  screen === 'dictionary'
+                    ? 'bg-white text-saris-ink shadow-sm'
+                    : 'text-saris-muted hover:text-saris-ink'
+                }`}
+              >
+                <Search className="w-4 h-4 text-saris-indigo" />
+                <span>Slovníček</span>
+              </button>
+            </div>
+          </nav>
+        )}
+
         {screen === 'home' && (
           <div className="space-y-6">
             {/* Hero Header */}
@@ -321,6 +412,46 @@ export default function App() {
                 slovného druhu a po každej otázke uvidíš príklad zo života.
               </p>
             </header>
+
+            {/* Difficulty Toggle */}
+            <div className="bg-white/80 border border-stone-200/80 rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 shadow-sm">
+              <button
+                type="button"
+                onClick={() => setDifficulty('common')}
+                className={`rounded-xl py-2.5 px-3 text-left transition-all ${
+                  difficulty === 'common'
+                    ? 'bg-saris-terracotta text-white shadow-sm'
+                    : 'text-saris-muted hover:text-saris-ink'
+                }`}
+              >
+                <div className="text-xs font-bold">Bežný režim</div>
+                <div
+                  className={`text-[11px] mt-0.5 ${
+                    difficulty === 'common' ? 'text-white/85' : 'text-saris-muted/80'
+                  }`}
+                >
+                  Živé slová s vetami ({dictIndex.commonPool.length.toLocaleString('sk-SK')})
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDifficulty('expert')}
+                className={`rounded-xl py-2.5 px-3 text-left transition-all ${
+                  difficulty === 'expert'
+                    ? 'bg-saris-indigo text-white shadow-sm'
+                    : 'text-saris-muted hover:text-saris-ink'
+                }`}
+              >
+                <div className="text-xs font-bold">Fajnšmeker</div>
+                <div
+                  className={`text-[11px] mt-0.5 ${
+                    difficulty === 'expert' ? 'text-white/85' : 'text-saris-muted/80'
+                  }`}
+                >
+                  Celý slovník aj archaizmy ({dictIndex.expertPool.length.toLocaleString('sk-SK')})
+                </div>
+              </button>
+            </div>
 
             {/* Game Mode Cards */}
             <section className="space-y-3" aria-label="Herné režimy">
@@ -390,6 +521,110 @@ export default function App() {
                 </div>
               </button>
             </section>
+          </div>
+        )}
+
+        {screen === 'dictionary' && (
+          <div className="space-y-4">
+            <header className="text-center space-y-1">
+              <h1 className="font-display text-3xl font-bold text-saris-ink">
+                Šarišský slovníček
+              </h1>
+              <p className="text-xs sm:text-sm text-saris-muted">
+                Vyhľadávaj v {entries.length.toLocaleString('sk-SK')} heslách po šarišsky aj po
+                slovensky (bez nutnosti písať diakritiku).
+              </p>
+            </header>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-saris-muted absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Zadaj šarišské slovo alebo spisovný význam..."
+                className="w-full rounded-2xl bg-white border border-stone-200/90 pl-11 pr-10 py-3.5 text-sm text-saris-ink placeholder:text-stone-400 shadow-sm focus:outline-none focus:border-saris-indigo"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-lg text-saris-muted hover:text-saris-ink"
+                  aria-label="Vymazať vyhľadávanie"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {SEARCH_POS_FILTERS.map((posItem) => (
+                <button
+                  key={posItem.id}
+                  type="button"
+                  onClick={() => setSearchPos(posItem.id)}
+                  className={`shrink-0 px-3 py-1.5 rounded-full text-xs font-semibold transition-all border ${
+                    searchPos === posItem.id
+                      ? 'bg-saris-indigo text-white border-saris-indigo'
+                      : 'bg-white text-saris-muted border-stone-200 hover:border-stone-300'
+                  }`}
+                >
+                  {posItem.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-saris-muted px-1">
+              <span>
+                Nájdených:{' '}
+                <strong className="text-saris-ink">
+                  {searchResults.total.toLocaleString('sk-SK')}
+                </strong>{' '}
+                hesiel
+              </span>
+              {searchResults.total > searchResults.items.length && (
+                <span>Zobrazujem prvých {searchResults.items.length}</span>
+              )}
+            </div>
+
+            <div className="space-y-2.5 max-h-[56vh] overflow-y-auto pr-1">
+              {searchResults.items.length === 0 ? (
+                <div className="bg-white border border-stone-200/80 rounded-2xl p-6 text-center text-sm text-saris-muted">
+                  Nenašli sa žiadne heslá pre „{searchQuery}“. Skús iný tvar slova.
+                </div>
+              ) : (
+                searchResults.items.map((item, idx) => (
+                  <div
+                    key={`${item.word}-${item.pos}-${idx}`}
+                    className="bg-white border border-stone-200/90 rounded-2xl p-4 shadow-sm space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span className="font-display text-lg font-bold text-saris-ink">
+                          {item.word}
+                        </span>
+                        <span className="ml-2 text-[11px] font-semibold px-2 py-0.5 rounded-md bg-saris-indigo/10 text-saris-indigo">
+                          {POS_LABELS[item.pos] ?? item.pos}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => openReportModal(item)}
+                        className="p-1 text-stone-400 hover:text-saris-terracotta transition-colors shrink-0"
+                        title="Nahlásiť chybu v hesle"
+                        aria-label={`Nahlásiť chybu pre ${item.word}`}
+                      >
+                        <AlertTriangle className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-sm text-saris-ink font-medium">{item.meaning}</p>
+                    {item.example && (
+                      <p className="text-xs italic text-saris-muted">„{item.example}“</p>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         )}
 

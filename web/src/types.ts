@@ -7,6 +7,8 @@ export interface DictionaryEntry {
 
 export type GameMode = 'sprint' | 'marathon' | 'fill';
 
+export type Difficulty = 'common' | 'expert';
+
 export interface QuizOption {
   label: string;
   isCorrect: boolean;

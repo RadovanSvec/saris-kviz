@@ -1,4 +1,11 @@
-import { DictionaryEntry, FunnyTitle, GameMode, QuizOption, QuizQuestion } from '../types';
+import {
+  DictionaryEntry,
+  Difficulty,
+  FunnyTitle,
+  GameMode,
+  QuizOption,
+  QuizQuestion,
+} from '../types';
 
 export const POS_LABELS: Record<string, string> = {
   m: 'podstatné meno (m.)',
@@ -71,9 +78,21 @@ export function shuffleArray<T>(items: T[]): T[] {
 
 export interface DictionaryIndex {
   all: DictionaryEntry[];
-  sprintPool: DictionaryEntry[];
-  fillPool: { entry: DictionaryEntry; maskedSentence: string }[];
+  commonPool: DictionaryEntry[];
+  expertPool: DictionaryEntry[];
+  commonFillPool: { entry: DictionaryEntry; maskedSentence: string }[];
+  expertFillPool: { entry: DictionaryEntry; maskedSentence: string }[];
   byPos: Record<string, DictionaryEntry[]>;
+}
+
+const TECHNICAL_MEANING_PREFIX =
+  /^(?:bot\.|zool\.|anat\.|mur\.|tes\.|obuv\.|práv\.|voj\.|ban\.|poľnohosp\.|kuch\.|hud\.|náb\.)\s+/i;
+
+export function normalizeForSearch(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
 }
 
 export function buildDictionaryIndex(entries: DictionaryEntry[]): DictionaryIndex {
@@ -88,7 +107,7 @@ export function buildDictionaryIndex(entries: DictionaryEntry[]): DictionaryInde
 
   // Only include entries whose POS has at least 3 entries for A/B/C distractor generation
   // and whose meaning isn't identical to the dialect word.
-  const sprintPool = entries.filter((entry) => {
+  const expertPool = entries.filter((entry) => {
     const samePosCount = byPos[entry.pos]?.length ?? 0;
     const cleanWord = entry.word.toLowerCase().trim();
     const cleanMeaning = entry.meaning.toLowerCase().trim();
@@ -100,19 +119,32 @@ export function buildDictionaryIndex(entries: DictionaryEntry[]): DictionaryInde
     );
   });
 
-  const fillPool: { entry: DictionaryEntry; maskedSentence: string }[] = [];
-  for (const entry of sprintPool) {
+  // Bežný režim: živé slová s ukážkovou vetou, bez úzko odborných termínov
+  const commonPool = expertPool.filter(
+    (entry) => entry.example.length > 0 && !TECHNICAL_MEANING_PREFIX.test(entry.meaning)
+  );
+
+  const expertFillPool: { entry: DictionaryEntry; maskedSentence: string }[] = [];
+  const commonFillPool: { entry: DictionaryEntry; maskedSentence: string }[] = [];
+
+  for (const entry of expertPool) {
     if (!entry.example) continue;
     const masked = maskWordInExample(entry.word, entry.example);
     if (masked) {
-      fillPool.push({ entry, maskedSentence: masked });
+      const item = { entry, maskedSentence: masked };
+      expertFillPool.push(item);
+      if (!TECHNICAL_MEANING_PREFIX.test(entry.meaning)) {
+        commonFillPool.push(item);
+      }
     }
   }
 
   return {
     all: entries,
-    sprintPool,
-    fillPool,
+    commonPool,
+    expertPool,
+    commonFillPool,
+    expertFillPool,
     byPos,
   };
 }
@@ -120,11 +152,16 @@ export function buildDictionaryIndex(entries: DictionaryEntry[]): DictionaryInde
 export function generateQuestion(
   index: DictionaryIndex,
   mode: GameMode,
-  usedWords: Set<string>
+  usedWords: Set<string>,
+  difficulty: Difficulty = 'common'
 ): QuizQuestion | null {
   if (mode === 'fill') {
-    const candidates = index.fillPool.filter((item) => !usedWords.has(item.entry.word));
-    const source = candidates.length > 0 ? candidates : index.fillPool;
+    const activeFillPool =
+      difficulty === 'common' && index.commonFillPool.length >= 10
+        ? index.commonFillPool
+        : index.expertFillPool;
+    const candidates = activeFillPool.filter((item) => !usedWords.has(item.entry.word));
+    const source = candidates.length > 0 ? candidates : activeFillPool;
     if (source.length === 0) return null;
 
     const chosen = source[Math.floor(Math.random() * source.length)];
@@ -164,8 +201,12 @@ export function generateQuestion(
   }
 
   // Sprint or Marathon: translate Šariš word -> standard Slovak meaning
-  const candidates = index.sprintPool.filter((e) => !usedWords.has(e.word));
-  const source = candidates.length > 0 ? candidates : index.sprintPool;
+  const activePool =
+    difficulty === 'common' && index.commonPool.length >= 10
+      ? index.commonPool
+      : index.expertPool;
+  const candidates = activePool.filter((e) => !usedWords.has(e.word));
+  const source = candidates.length > 0 ? candidates : activePool;
   if (source.length === 0) return null;
 
   const chosen = source[Math.floor(Math.random() * source.length)];
