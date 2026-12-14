@@ -1,0 +1,773 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  BookOpen,
+  Check,
+  Copy,
+  ExternalLink,
+  Flame,
+  Heart,
+  HelpCircle,
+  Instagram,
+  RotateCcw,
+  Share2,
+  Sparkles,
+  X,
+  Zap,
+} from 'lucide-react';
+import { DictionaryEntry, GameMode, QuizQuestion } from './types';
+import {
+  buildDictionaryIndex,
+  buildShareText,
+  generateQuestion,
+  getFunnyTitle,
+} from './utils/quiz';
+
+const MARATHON_BEST_KEY = 'oz_agregat_saris_marathon_best';
+const OZ_AGREGAT_FB_URL = 'https://www.facebook.com/OZagregat';
+const SPRINT_LENGTH = 10;
+const FILL_LENGTH = 10;
+const INITIAL_LIVES = 3;
+const OPTION_LETTERS = ['A', 'B', 'C'] as const;
+const REPORT_REASONS = [
+  'Zlý spisovný preklad',
+  'Preklep v šarišskom slove',
+  'Chybná ukážková veta',
+  'Iný problém',
+] as const;
+
+type Screen = 'home' | 'quiz' | 'result';
+
+export default function App() {
+  const [entries, setEntries] = useState<DictionaryEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [screen, setScreen] = useState<Screen>('home');
+  const [mode, setMode] = useState<GameMode>('sprint');
+
+  const [question, setQuestion] = useState<QuizQuestion | null>(null);
+  const [usedWords, setUsedWords] = useState<Set<string>>(() => new Set());
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+
+  const [score, setScore] = useState(0);
+  const [questionNum, setQuestionNum] = useState(1);
+  const [lives, setLives] = useState(INITIAL_LIVES);
+
+  const [marathonBest, setMarathonBest] = useState<number>(() => {
+    try {
+      const saved = localStorage.getItem(MARATHON_BEST_KEY);
+      return saved ? parseInt(saved, 10) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [isNewRecord, setIsNewRecord] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [igCopied, setIgCopied] = useState(false);
+
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportEntry, setReportEntry] = useState<DictionaryEntry | null>(null);
+  const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
+  const [reportNote, setReportNote] = useState('');
+  const [reportCopied, setReportCopied] = useState(false);
+
+  useEffect(() => {
+    fetch(`${import.meta.env.BASE_URL}dictionary.json`)
+      .then((res) => {
+        if (!res.ok) throw new Error('Nepodarilo sa načítať slovník.');
+        return res.json();
+      })
+      .then((data: DictionaryEntry[]) => {
+        setEntries(data);
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Chyba načítania dát.');
+        setLoading(false);
+      });
+  }, []);
+
+  const dictIndex = useMemo(() => buildDictionaryIndex(entries), [entries]);
+
+  const startGame = useCallback(
+    (selectedMode: GameMode) => {
+      const freshUsed = new Set<string>();
+      const firstQ = generateQuestion(dictIndex, selectedMode, freshUsed);
+      if (!firstQ) return;
+
+      setMode(selectedMode);
+      setUsedWords(freshUsed);
+      setQuestion(firstQ);
+      setSelectedIdx(null);
+      setScore(0);
+      setQuestionNum(1);
+      setLives(INITIAL_LIVES);
+      setIsNewRecord(false);
+      setCopied(false);
+      setScreen('quiz');
+    },
+    [dictIndex]
+  );
+
+  const finishGame = useCallback(
+    (finalScore: number, currentMode: GameMode) => {
+      if (currentMode === 'marathon' && finalScore > marathonBest) {
+        setMarathonBest(finalScore);
+        setIsNewRecord(true);
+        try {
+          localStorage.setItem(MARATHON_BEST_KEY, String(finalScore));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+      setScreen('result');
+    },
+    [marathonBest]
+  );
+
+  const handleSelectOption = useCallback(
+    (idx: number) => {
+      if (selectedIdx !== null || !question) return;
+      setSelectedIdx(idx);
+
+      const isCorrect = question.options[idx]?.isCorrect ?? false;
+      if (isCorrect) {
+        setScore((s) => s + 1);
+      } else if (mode === 'marathon') {
+        setLives((l) => l - 1);
+      }
+    },
+    [selectedIdx, question, mode]
+  );
+
+  const handleNext = useCallback(() => {
+    if (selectedIdx === null || !question) return;
+
+    const targetLength = mode === 'sprint' ? SPRINT_LENGTH : mode === 'fill' ? FILL_LENGTH : null;
+    const outOfLives = mode === 'marathon' && lives <= 0;
+    const reachedEnd = targetLength !== null && questionNum >= targetLength;
+
+    if (outOfLives || reachedEnd) {
+      finishGame(score, mode);
+      return;
+    }
+
+    const nextQ = generateQuestion(dictIndex, mode, usedWords);
+    if (!nextQ) {
+      finishGame(score, mode);
+      return;
+    }
+
+    setQuestion(nextQ);
+    setSelectedIdx(null);
+    setQuestionNum((n) => n + 1);
+  }, [selectedIdx, question, mode, lives, questionNum, score, finishGame, dictIndex, usedWords]);
+
+  // Keyboard shortcuts: A/B/C or 1/2/3 to answer, Enter/Space for next
+  useEffect(() => {
+    if (screen !== 'quiz') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (selectedIdx === null) {
+        const key = e.key.toLowerCase();
+        if (key === '1' || key === 'a') handleSelectOption(0);
+        if (key === '2' || key === 'b') handleSelectOption(1);
+        if (key === '3' || key === 'c') handleSelectOption(2);
+      } else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        handleNext();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [screen, selectedIdx, handleSelectOption, handleNext]);
+
+  const totalForMode = mode === 'sprint' ? SPRINT_LENGTH : mode === 'fill' ? FILL_LENGTH : questionNum;
+  const funnyTitle = getFunnyTitle(score, totalForMode, mode);
+
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
+  };
+
+  const handleCopyShare = async () => {
+    const text = buildShareText(mode, score, totalForMode, funnyTitle);
+    await copyText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2500);
+  };
+
+  const handleShareFacebook = () => {
+    const text = buildShareText(mode, score, totalForMode, funnyTitle);
+    const currentUrl = window.location.href;
+    const fbShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+      currentUrl
+    )}&quote=${encodeURIComponent(text)}`;
+    window.open(fbShareUrl, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleShareInstagram = async () => {
+    const text = buildShareText(mode, score, totalForMode, funnyTitle);
+    await copyText(text);
+    setIgCopied(true);
+    setTimeout(() => setIgCopied(false), 4000);
+  };
+
+  const openReportModal = (entry: DictionaryEntry | null) => {
+    setReportEntry(entry);
+    setReportReason(REPORT_REASONS[0]);
+    setReportNote('');
+    setReportCopied(false);
+    setReportOpen(true);
+  };
+
+  const buildReportText = () => {
+    const lines = ['🛠️ Nahlásenie chyby – Šarišský kvíz (OZ Agregát)', `Typ: ${reportReason}`];
+    if (reportEntry) {
+      lines.push(
+        `Slovo: ${reportEntry.word} (${reportEntry.pos})`,
+        `Preklad: ${reportEntry.meaning}`
+      );
+      if (reportEntry.example) {
+        lines.push(`Veta: ${reportEntry.example}`);
+      }
+    }
+    if (reportNote.trim()) {
+      lines.push(`Poznámka: ${reportNote.trim()}`);
+    }
+    return lines.join('\n');
+  };
+
+  const handleCopyReport = async () => {
+    await copyText(buildReportText());
+    setReportCopied(true);
+    setTimeout(() => setReportCopied(false), 3000);
+  };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center px-4 text-center">
+        <div className="w-10 h-10 border-4 border-saris-sand border-t-saris-terracotta rounded-full animate-spin mb-4" />
+        <p className="text-saris-muted font-medium">Načítavam šarišský slovník…</p>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center px-4 text-center">
+        <div className="bg-white border border-red-200 rounded-2xl p-6 max-w-md shadow-sm">
+          <p className="text-red-700 font-semibold mb-2">Chyba načítania</p>
+          <p className="text-sm text-saris-muted">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen flex flex-col justify-between px-4 py-6 sm:py-10">
+      <main className="w-full max-w-lg mx-auto flex-1 flex flex-col justify-center">
+        {screen === 'home' && (
+          <div className="space-y-6">
+            {/* Hero Header */}
+            <header className="text-center space-y-3">
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-saris-sand text-saris-indigo text-xs font-semibold tracking-wide uppercase">
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>{entries.length.toLocaleString('sk-SK')} slov zo slovníka</span>
+              </div>
+              <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-saris-ink">
+                Šarišský kvíz
+              </h1>
+              <p className="text-saris-muted text-sm sm:text-base max-w-md mx-auto leading-relaxed">
+                Otestuj si, koľko toho pochytíš zo šarišského nárečia. Možnosti sú vždy z rovnakého
+                slovného druhu a po každej otázke uvidíš príklad zo života.
+              </p>
+            </header>
+
+            {/* Game Mode Cards */}
+            <section className="space-y-3" aria-label="Herné režimy">
+              <button
+                onClick={() => startGame('sprint')}
+                className="w-full text-left group bg-white hover:bg-saris-sand/40 active:scale-[0.99] transition-all border border-stone-200/90 hover:border-saris-terracotta/50 rounded-2xl p-5 shadow-sm flex items-start gap-4"
+              >
+                <div className="shrink-0 w-11 h-11 rounded-xl bg-saris-terracotta/10 text-saris-terracotta flex items-center justify-center">
+                  <Zap className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-bold text-lg text-saris-ink group-hover:text-saris-terracotta transition-colors">
+                      Rýchly šprint
+                    </h2>
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-saris-sand text-saris-ink">
+                      10 otázok
+                    </span>
+                  </div>
+                  <p className="text-sm text-saris-muted mt-1">
+                    Krátka desaťotázková rozcvička. Prelož šarišské slová do spisovnej slovenčiny.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => startGame('marathon')}
+                className="w-full text-left group bg-white hover:bg-saris-sand/40 active:scale-[0.99] transition-all border border-stone-200/90 hover:border-saris-indigo/50 rounded-2xl p-5 shadow-sm flex items-start gap-4"
+              >
+                <div className="shrink-0 w-11 h-11 rounded-xl bg-saris-indigo/10 text-saris-indigo flex items-center justify-center">
+                  <Flame className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-bold text-lg text-saris-ink group-hover:text-saris-indigo transition-colors">
+                      Maratón na 3 životy
+                    </h2>
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-saris-indigo/10 text-saris-indigo">
+                      Rekord: {marathonBest}
+                    </span>
+                  </div>
+                  <p className="text-sm text-saris-muted mt-1">
+                    Nekonečný režim až do troch chýb. Najvyššie skóre sa ukladá priamo v prehliadači.
+                  </p>
+                </div>
+              </button>
+
+              <button
+                onClick={() => startGame('fill')}
+                className="w-full text-left group bg-white hover:bg-saris-sand/40 active:scale-[0.99] transition-all border border-stone-200/90 hover:border-saris-sage/50 rounded-2xl p-5 shadow-sm flex items-start gap-4"
+              >
+                <div className="shrink-0 w-11 h-11 rounded-xl bg-saris-sage/10 text-saris-sage flex items-center justify-center">
+                  <HelpCircle className="w-5 h-5" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="font-bold text-lg text-saris-ink group-hover:text-saris-sage transition-colors">
+                      Doplň slovo do vety
+                    </h2>
+                    <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-saris-sand text-saris-ink">
+                      10 otázok
+                    </span>
+                  </div>
+                  <p className="text-sm text-saris-muted mt-1">
+                    Vyber chýbajúce šarišské slovo tak, aby ukážková veta dávala zmysel.
+                  </p>
+                </div>
+              </button>
+            </section>
+          </div>
+        )}
+
+        {screen === 'quiz' && question && (
+          <div className="space-y-5">
+            {/* Top Status Bar */}
+            <div className="flex items-center justify-between gap-3">
+              <button
+                onClick={() => setScreen('home')}
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-saris-muted hover:text-saris-ink transition-colors py-1"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Späť</span>
+              </button>
+
+              <div className="flex items-center gap-3">
+                {mode === 'marathon' ? (
+                  <>
+                    <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-saris-sand text-saris-ink">
+                      Skóre: {score}
+                    </span>
+                    <div className="flex items-center gap-1" aria-label={`Zostávajúce životy: ${lives}`}>
+                      {Array.from({ length: INITIAL_LIVES }).map((_, i) => (
+                        <Heart
+                          key={i}
+                          className={`w-4 h-4 transition-all ${
+                            i < lives
+                              ? 'fill-saris-terracotta text-saris-terracotta scale-100'
+                              : 'text-stone-300 scale-90'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <span className="text-xs font-semibold px-3 py-1 rounded-full bg-saris-sand text-saris-ink">
+                    Otázka {questionNum} / {totalForMode}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Progress bar for finite modes */}
+            {mode !== 'marathon' && (
+              <div className="w-full h-1.5 bg-saris-sand rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-saris-terracotta transition-all duration-300 rounded-full"
+                  style={{ width: `${(questionNum / totalForMode) * 100}%` }}
+                />
+              </div>
+            )}
+
+            {/* Question Card */}
+            <div className="bg-white border border-stone-200/90 rounded-3xl p-6 sm:p-7 shadow-sm space-y-6">
+              <div className="space-y-2.5">
+                <span className="inline-block text-xs font-semibold px-2.5 py-1 rounded-md bg-saris-indigo/10 text-saris-indigo">
+                  {question.posLabel}
+                </span>
+
+                {mode === 'fill' ? (
+                  <div className="space-y-2">
+                    <p className="text-xs uppercase tracking-wider font-semibold text-saris-muted">
+                      Doplň chýbajúce šarišské slovo
+                    </p>
+                    <p className="font-display text-xl sm:text-2xl font-semibold text-saris-ink leading-snug">
+                      „{question.prompt}“
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <p className="text-xs uppercase tracking-wider font-semibold text-saris-muted">
+                      Čo znamená po šarišsky
+                    </p>
+                    <h2 className="font-display text-3xl sm:text-4xl font-bold text-saris-ink break-words">
+                      {question.prompt}
+                    </h2>
+                  </div>
+                )}
+              </div>
+
+              {/* A / B / C Options */}
+              <div className="space-y-2.5">
+                {question.options.map((opt, idx) => {
+                  const isAnswered = selectedIdx !== null;
+                  const isSelected = selectedIdx === idx;
+                  let cardStyle =
+                    'bg-saris-cream/60 hover:bg-saris-sand/70 border-stone-200 text-saris-ink';
+
+                  if (isAnswered) {
+                    if (opt.isCorrect) {
+                      cardStyle =
+                        'bg-emerald-50 border-emerald-500 text-emerald-950 ring-1 ring-emerald-500';
+                    } else if (isSelected && !opt.isCorrect) {
+                      cardStyle = 'bg-red-50 border-red-400 text-red-950';
+                    } else {
+                      cardStyle = 'bg-stone-50 border-stone-200/70 text-saris-muted opacity-65';
+                    }
+                  }
+
+                  return (
+                    <button
+                      key={idx}
+                      disabled={isAnswered}
+                      onClick={() => handleSelectOption(idx)}
+                      className={`w-full text-left rounded-2xl border p-4 transition-all flex items-center gap-3.5 ${cardStyle}`}
+                    >
+                      <span
+                        className={`shrink-0 w-8 h-8 rounded-xl flex items-center justify-center text-sm font-bold ${
+                          isAnswered && opt.isCorrect
+                            ? 'bg-emerald-600 text-white'
+                            : isAnswered && isSelected && !opt.isCorrect
+                              ? 'bg-red-500 text-white'
+                              : 'bg-white border border-stone-200 text-saris-ink'
+                        }`}
+                      >
+                        {OPTION_LETTERS[idx]}
+                      </span>
+                      <span className="font-medium text-base leading-snug flex-1">{opt.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Feedback + Dictionary Example */}
+              {selectedIdx !== null && (
+                <div className="pt-2 border-t border-stone-100 space-y-4 animate-fade-in">
+                  <div className="rounded-2xl bg-saris-sand/60 p-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-saris-indigo">
+                        {mode === 'fill' ? 'Význam a celá veta' : 'Ukážka zo slovníka'}
+                      </span>
+                      <span className="text-xs font-semibold text-saris-muted">
+                        {question.entry.word} — {question.entry.meaning}
+                      </span>
+                    </div>
+                    {question.entry.example ? (
+                      <p className="text-sm italic text-saris-ink leading-relaxed">
+                        „{question.entry.example}“
+                      </p>
+                    ) : (
+                      <p className="text-sm text-saris-muted italic">
+                        Pre toto heslo slovník neuvádza ukážkovú vetu.
+                      </p>
+                    )}
+                  </div>
+
+                  <button
+                    onClick={handleNext}
+                    className="w-full py-3.5 px-5 rounded-2xl bg-saris-terracotta hover:bg-saris-terracottaDark active:scale-[0.99] text-white font-semibold flex items-center justify-center gap-2 transition-all shadow-sm"
+                  >
+                    <span>
+                      {(mode === 'marathon' && lives <= 0) ||
+                      (mode !== 'marathon' && questionNum >= totalForMode)
+                        ? 'Zobraziť výsledok'
+                        : 'Ďalšia otázka'}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() => openReportModal(question.entry)}
+                      className="inline-flex items-center gap-1.5 text-xs font-medium text-saris-muted hover:text-saris-terracotta transition-colors py-1"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5" />
+                      <span>Nahlásiť chybu v hesle</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {screen === 'result' && (
+          <div className="bg-white border border-stone-200/90 rounded-3xl p-6 sm:p-8 shadow-sm text-center space-y-6">
+            <div className="space-y-2">
+              <div className="text-5xl mb-2" aria-hidden="true">
+                {funnyTitle.badge}
+              </div>
+              {isNewRecord && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold uppercase tracking-wide">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Nový rekord maratónu!</span>
+                </div>
+              )}
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-saris-ink">
+                {funnyTitle.title}
+              </h2>
+              <p className="text-sm text-saris-muted max-w-sm mx-auto leading-relaxed">
+                {funnyTitle.subtitle}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-saris-cream border border-stone-200/70 p-5 flex items-center justify-center gap-6">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wider text-saris-muted">
+                  Tvoje skóre
+                </p>
+                <p className="font-display text-4xl font-bold text-saris-terracotta mt-0.5">
+                  {mode === 'marathon' ? score : `${score} / ${totalForMode}`}
+                </p>
+              </div>
+              {mode === 'marathon' && (
+                <div className="pl-6 border-l border-stone-200">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-saris-muted">
+                    Osobný rekord
+                  </p>
+                  <p className="font-display text-4xl font-bold text-saris-indigo mt-0.5 flex items-center justify-center gap-1.5">
+                    <Award className="w-6 h-6 text-saris-gold" />
+                    {marathonBest}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  onClick={handleShareFacebook}
+                  className="py-3 px-4 rounded-2xl bg-[#1877F2] hover:bg-[#166FE5] active:scale-[0.99] text-white font-semibold flex items-center justify-center gap-2 transition-all shadow-sm"
+                >
+                  <Share2 className="w-4 h-4" />
+                  <span>Zdieľať na Facebook</span>
+                </button>
+                <button
+                  onClick={handleShareInstagram}
+                  className="py-3 px-4 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] hover:opacity-95 active:scale-[0.99] text-white font-semibold flex items-center justify-center gap-2 transition-all shadow-sm"
+                >
+                  <Instagram className="w-4 h-4" />
+                  <span>{igCopied ? 'Text skopírovaný!' : 'Zdieľať na Instagram'}</span>
+                </button>
+              </div>
+
+              {igCopied && (
+                <p className="text-xs text-saris-indigo bg-saris-indigo/10 rounded-xl px-3 py-2">
+                  Výsledok máš v schránke — stačí ho vložiť do Instagram Story, príspevku alebo správy.
+                </p>
+              )}
+
+              <button
+                onClick={handleCopyShare}
+                className="w-full py-3 px-5 rounded-2xl bg-saris-indigo hover:bg-saris-indigo/90 active:scale-[0.99] text-white font-semibold flex items-center justify-center gap-2 transition-all"
+              >
+                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>{copied ? 'Výsledok skopírovaný!' : 'Skopírovať text výsledku'}</span>
+              </button>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button
+                  onClick={() => startGame(mode)}
+                  className="py-3 px-4 rounded-2xl bg-saris-terracotta hover:bg-saris-terracottaDark text-white font-semibold flex items-center justify-center gap-2 transition-all"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>Hrať znova</span>
+                </button>
+                <button
+                  onClick={() => setScreen('home')}
+                  className="py-3 px-4 rounded-2xl bg-saris-sand hover:bg-stone-200/80 text-saris-ink font-semibold transition-all"
+                >
+                  Iný režim
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Subtle OZ Agregát Banner */}
+      <footer className="w-full max-w-lg mx-auto pt-6 space-y-2">
+        <a
+          href={OZ_AGREGAT_FB_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="rounded-2xl bg-white/85 hover:bg-white border border-stone-200/80 hover:border-saris-terracotta/40 px-4 py-3 flex items-center justify-between gap-3 text-xs text-saris-muted transition-all group"
+        >
+          <div className="flex items-center gap-2.5">
+            <span className="w-2 h-2 rounded-full bg-saris-terracotta shrink-0" />
+            <span>
+              Vytvorené pre{' '}
+              <strong className="text-saris-ink font-semibold group-hover:text-saris-terracotta transition-colors">
+                OZ Agregát
+              </strong>{' '}
+              na popularizáciu šarišského nárečia.
+            </span>
+          </div>
+          <span className="inline-flex items-center gap-1 text-saris-indigo font-semibold shrink-0">
+            <span>Facebook</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </span>
+        </a>
+
+        <div className="flex items-center justify-between px-2 text-[11px] text-saris-muted/80">
+          <span>Slovník šarišských nárečí – F. Buffa (2004)</span>
+          <button
+            type="button"
+            onClick={() => openReportModal(null)}
+            className="inline-flex items-center gap-1 hover:text-saris-terracotta transition-colors"
+          >
+            <AlertTriangle className="w-3 h-3" />
+            <span>Nahlásiť chybu</span>
+          </button>
+        </div>
+      </footer>
+
+      {/* Error Report Modal */}
+      {reportOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="report-title"
+        >
+          <div className="bg-white w-full max-w-md rounded-3xl p-6 shadow-xl border border-stone-200 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="report-title" className="font-display text-xl font-bold text-saris-ink">
+                  Nahlásiť chybu
+                </h3>
+                <p className="text-xs text-saris-muted mt-0.5">
+                  Pomôž nám vylepšiť šarišský slovník a kvíz pre OZ Agregát.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReportOpen(false)}
+                className="p-1.5 rounded-xl text-saris-muted hover:text-saris-ink hover:bg-saris-sand/60 transition-colors"
+                aria-label="Zavrieť"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {reportEntry && (
+              <div className="rounded-2xl bg-saris-cream border border-stone-200/80 p-3.5 text-xs space-y-1">
+                <p className="font-bold text-saris-ink">
+                  {reportEntry.word}{' '}
+                  <span className="font-normal text-saris-muted">({reportEntry.pos})</span>
+                </p>
+                <p className="text-saris-muted">Preklad: {reportEntry.meaning}</p>
+                {reportEntry.example && (
+                  <p className="italic text-saris-muted">„{reportEntry.example}“</p>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-saris-ink">Typ problému</label>
+              <div className="grid grid-cols-2 gap-2">
+                {REPORT_REASONS.map((reason) => (
+                  <button
+                    key={reason}
+                    type="button"
+                    onClick={() => setReportReason(reason)}
+                    className={`text-left text-xs font-medium px-3 py-2 rounded-xl border transition-all ${
+                      reportReason === reason
+                        ? 'bg-saris-terracotta/10 border-saris-terracotta text-saris-terracottaDark'
+                        : 'bg-white border-stone-200 text-saris-muted hover:border-stone-300'
+                    }`}
+                  >
+                    {reason}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label htmlFor="report-note" className="block text-xs font-semibold text-saris-ink">
+                Poznámka (nepovinné)
+              </label>
+              <textarea
+                id="report-note"
+                rows={3}
+                value={reportNote}
+                onChange={(e) => setReportNote(e.target.value)}
+                placeholder="Napíš správny tvar alebo čo je potrebné opraviť..."
+                className="w-full rounded-2xl border border-stone-200 px-3.5 py-2.5 text-sm text-saris-ink placeholder:text-stone-400 focus:outline-none focus:border-saris-terracotta"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={handleCopyReport}
+                className="w-full py-3 px-4 rounded-2xl bg-saris-terracotta hover:bg-saris-terracottaDark text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all"
+              >
+                {reportCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>
+                  {reportCopied ? 'Hlásenie skopírované!' : 'Skopírovať hlásenie o chybe'}
+                </span>
+              </button>
+              <a
+                href={OZ_AGREGAT_FB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-2.5 px-4 rounded-2xl bg-saris-sand hover:bg-stone-200/80 text-saris-ink font-semibold text-xs flex items-center justify-center gap-1.5 transition-all"
+              >
+                <span>Poslať správu OZ Agregát na Facebooku</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

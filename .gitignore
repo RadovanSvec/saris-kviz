@@ -1,0 +1,9 @@
+# Python parser environment
+parser/.venv/
+parser/__pycache__/
+parser/test_pages_10_15.json
+
+# Node / Vite
+web/node_modules/
+web/dist/
+.DS_Store
