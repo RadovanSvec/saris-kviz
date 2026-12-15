@@ -980,6 +980,9 @@ export default function App() {
             <span>Nahlásiť chybu</span>
           </button>
         </div>
+        <p className="text-center text-[10px] text-saris-muted/60">
+          v{__APP_VERSION__} · {__BUILD_TIME__}
+        </p>
       </footer>
 
       {/* Error Report Modal */}
