@@ -35,6 +35,7 @@ import { generateShareCardFile } from './utils/shareCard';
 const MARATHON_BEST_KEY = 'oz_agregat_saris_marathon_best';
 const OZ_AGREGAT_FB_URL = 'https://www.facebook.com/OZagregat';
 const REPORT_EMAIL = 'radovan.svec@gmail.com';
+const FORMSUBMIT_TARGET = '4dac58680b8eaff23e23573c18f18698';
 const SPRINT_LENGTH = 10;
 const FILL_LENGTH = 10;
 const INITIAL_LIVES = 3;
@@ -360,7 +361,7 @@ export default function App() {
 
     const form = document.createElement('form');
     form.method = 'POST';
-    form.action = `https://formsubmit.co/${REPORT_EMAIL}`;
+    form.action = `https://formsubmit.co/${FORMSUBMIT_TARGET}`;
     form.target = iframeName;
     form.style.display = 'none';
 

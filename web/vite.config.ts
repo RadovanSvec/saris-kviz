@@ -14,7 +14,7 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   define: {
-    __APP_VERSION__: JSON.stringify('1.2.1'),
+    __APP_VERSION__: JSON.stringify('1.2.2'),
     __BUILD_TIME__: JSON.stringify(buildTime),
   },
 });
