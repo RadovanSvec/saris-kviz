@@ -12,8 +12,10 @@ import {
   Heart,
   HelpCircle,
   Instagram,
+  Mail,
   RotateCcw,
   Search,
+  Send,
   Share2,
   Sparkles,
   X,
@@ -32,6 +34,7 @@ import { generateShareCardFile } from './utils/shareCard';
 
 const MARATHON_BEST_KEY = 'oz_agregat_saris_marathon_best';
 const OZ_AGREGAT_FB_URL = 'https://www.facebook.com/OZagregat';
+const REPORT_EMAIL = 'radovan.svec@gmail.com';
 const SPRINT_LENGTH = 10;
 const FILL_LENGTH = 10;
 const INITIAL_LIVES = 3;
@@ -92,7 +95,9 @@ export default function App() {
   const [reportEntry, setReportEntry] = useState<DictionaryEntry | null>(null);
   const [reportReason, setReportReason] = useState<string>(REPORT_REASONS[0]);
   const [reportNote, setReportNote] = useState('');
-  const [reportCopied, setReportCopied] = useState(false);
+  const [reportSending, setReportSending] = useState(false);
+  const [reportSent, setReportSent] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}dictionary.json`)
@@ -312,31 +317,77 @@ export default function App() {
     setReportEntry(entry);
     setReportReason(REPORT_REASONS[0]);
     setReportNote('');
-    setReportCopied(false);
+    setReportSending(false);
+    setReportSent(false);
+    setReportError(null);
     setReportOpen(true);
   };
 
   const buildReportText = () => {
-    const lines = ['🛠️ Nahlásenie chyby – Šarišský kvíz (OZ Agregát)', `Typ: ${reportReason}`];
+    const lines = [`Typ problému: ${reportReason}`];
     if (reportEntry) {
       lines.push(
         `Slovo: ${reportEntry.word} (${reportEntry.pos})`,
         `Preklad: ${reportEntry.meaning}`
       );
       if (reportEntry.example) {
-        lines.push(`Veta: ${reportEntry.example}`);
+        lines.push(`Ukážková veta: ${reportEntry.example}`);
       }
     }
     if (reportNote.trim()) {
-      lines.push(`Poznámka: ${reportNote.trim()}`);
+      lines.push(`Poznámka používateľa: ${reportNote.trim()}`);
     }
+    lines.push(`Stránka: ${window.location.href}`);
     return lines.join('\n');
   };
 
-  const handleCopyReport = async () => {
-    await copyText(buildReportText());
-    setReportCopied(true);
-    setTimeout(() => setReportCopied(false), 3000);
+  const handleSendReport = async () => {
+    setReportSending(true);
+    setReportError(null);
+
+    const subject = reportEntry
+      ? `Chyba v Šarišskom kvíze: ${reportEntry.word}`
+      : 'Chyba v Šarišskom kvíze (všeobecné)';
+
+    try {
+      const response = await fetch(`https://formsubmit.co/ajax/${REPORT_EMAIL}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          _subject: subject,
+          _template: 'table',
+          typ: reportReason,
+          slovo: reportEntry ? `${reportEntry.word} (${reportEntry.pos})` : 'Všeobecné hlásenie',
+          preklad: reportEntry?.meaning ?? '-',
+          veta: reportEntry?.example || '-',
+          poznamka: reportNote.trim() || '-',
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error('Nepodarilo sa odoslať hlásenie.');
+      }
+
+      setReportSent(true);
+    } catch {
+      setReportError(
+        'Nepodarilo sa odoslať automaticky (napr. offline režim). Môžeš ho poslať cez svoj e-mailový klient.'
+      );
+    } finally {
+      setReportSending(false);
+    }
+  };
+
+  const buildMailtoHref = () => {
+    const subject = reportEntry
+      ? `Chyba v Šarišskom kvíze: ${reportEntry.word}`
+      : 'Chyba v Šarišskom kvíze';
+    return `mailto:${REPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(
+      buildReportText()
+    )}`;
   };
 
   if (loading) {
@@ -972,61 +1023,89 @@ export default function App() {
               </div>
             )}
 
-            <div className="space-y-2">
-              <label className="block text-xs font-semibold text-saris-ink">Typ problému</label>
-              <div className="grid grid-cols-2 gap-2">
-                {REPORT_REASONS.map((reason) => (
-                  <button
-                    key={reason}
-                    type="button"
-                    onClick={() => setReportReason(reason)}
-                    className={`text-left text-xs font-medium px-3 py-2 rounded-xl border transition-all ${
-                      reportReason === reason
-                        ? 'bg-saris-terracotta/10 border-saris-terracotta text-saris-terracottaDark'
-                        : 'bg-white border-stone-200 text-saris-muted hover:border-stone-300'
-                    }`}
-                  >
-                    {reason}
-                  </button>
-                ))}
+            {reportSent ? (
+              <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-5 text-center space-y-3">
+                <div className="w-10 h-10 rounded-full bg-emerald-600 text-white flex items-center justify-center mx-auto">
+                  <Check className="w-5 h-5" />
+                </div>
+                <div className="space-y-1">
+                  <p className="font-bold text-emerald-950">Ďakujeme! Hlásenie bolo odoslané.</p>
+                  <p className="text-xs text-emerald-800">
+                    Pošle sa priamo správcovi na kontrolu a opravu v slovníku.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReportOpen(false)}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition-all"
+                >
+                  Zavrieť
+                </button>
               </div>
-            </div>
+            ) : (
+              <>
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-saris-ink">
+                    Typ problému
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {REPORT_REASONS.map((reason) => (
+                      <button
+                        key={reason}
+                        type="button"
+                        onClick={() => setReportReason(reason)}
+                        className={`text-left text-xs font-medium px-3 py-2 rounded-xl border transition-all ${
+                          reportReason === reason
+                            ? 'bg-saris-terracotta/10 border-saris-terracotta text-saris-terracottaDark'
+                            : 'bg-white border-stone-200 text-saris-muted hover:border-stone-300'
+                        }`}
+                      >
+                        {reason}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            <div className="space-y-1.5">
-              <label htmlFor="report-note" className="block text-xs font-semibold text-saris-ink">
-                Poznámka (nepovinné)
-              </label>
-              <textarea
-                id="report-note"
-                rows={3}
-                value={reportNote}
-                onChange={(e) => setReportNote(e.target.value)}
-                placeholder="Napíš správny tvar alebo čo je potrebné opraviť..."
-                className="w-full rounded-2xl border border-stone-200 px-3.5 py-2.5 text-sm text-saris-ink placeholder:text-stone-400 focus:outline-none focus:border-saris-terracotta"
-              />
-            </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="report-note" className="block text-xs font-semibold text-saris-ink">
+                    Poznámka (nepovinné)
+                  </label>
+                  <textarea
+                    id="report-note"
+                    rows={3}
+                    value={reportNote}
+                    onChange={(e) => setReportNote(e.target.value)}
+                    placeholder="Napíš správny tvar alebo čo je potrebné opraviť..."
+                    className="w-full rounded-2xl border border-stone-200 px-3.5 py-2.5 text-sm text-saris-ink placeholder:text-stone-400 focus:outline-none focus:border-saris-terracotta"
+                  />
+                </div>
 
-            <div className="space-y-2 pt-1">
-              <button
-                type="button"
-                onClick={handleCopyReport}
-                className="w-full py-3 px-4 rounded-2xl bg-saris-terracotta hover:bg-saris-terracottaDark text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all"
-              >
-                {reportCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span>
-                  {reportCopied ? 'Hlásenie skopírované!' : 'Skopírovať hlásenie o chybe'}
-                </span>
-              </button>
-              <a
-                href={OZ_AGREGAT_FB_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="w-full py-2.5 px-4 rounded-2xl bg-saris-sand hover:bg-stone-200/80 text-saris-ink font-semibold text-xs flex items-center justify-center gap-1.5 transition-all"
-              >
-                <span>Poslať správu OZ Agregát na Facebooku</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            </div>
+                {reportError && (
+                  <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                    {reportError}
+                  </p>
+                )}
+
+                <div className="space-y-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={reportSending}
+                    onClick={handleSendReport}
+                    className="w-full py-3 px-4 rounded-2xl bg-saris-terracotta hover:bg-saris-terracottaDark disabled:opacity-60 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-all"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span>{reportSending ? 'Odosielam hlásenie…' : 'Odoslať hlásenie'}</span>
+                  </button>
+                  <a
+                    href={buildMailtoHref()}
+                    className="w-full py-2.5 px-4 rounded-2xl bg-saris-sand hover:bg-stone-200/80 text-saris-ink font-semibold text-xs flex items-center justify-center gap-1.5 transition-all"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Otvoriť v e-mailovej aplikácii</span>
+                  </a>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
