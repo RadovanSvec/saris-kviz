@@ -341,7 +341,7 @@ export default function App() {
     return lines.join('\n');
   };
 
-  const handleSendReport = async () => {
+  const handleSendReport = () => {
     setReportSending(true);
     setReportError(null);
 
@@ -349,36 +349,55 @@ export default function App() {
       ? `Chyba v Šarišskom kvíze: ${reportEntry.word}`
       : 'Chyba v Šarišskom kvíze (všeobecné)';
 
-    try {
-      const response = await fetch(`https://formsubmit.co/ajax/${REPORT_EMAIL}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          _subject: subject,
-          _template: 'table',
-          typ: reportReason,
-          slovo: reportEntry ? `${reportEntry.word} (${reportEntry.pos})` : 'Všeobecné hlásenie',
-          preklad: reportEntry?.meaning ?? '-',
-          veta: reportEntry?.example || '-',
-          poznamka: reportNote.trim() || '-',
-        }),
-      });
-
-      if (!response.ok) {
-        throw new Error('Nepodarilo sa odoslať hlásenie.');
-      }
-
-      setReportSent(true);
-    } catch {
-      setReportError(
-        'Nepodarilo sa odoslať automaticky (napr. offline režim). Môžeš ho poslať cez svoj e-mailový klient.'
-      );
-    } finally {
-      setReportSending(false);
+    const iframeName = 'formsubmit-hidden-frame';
+    let iframe = document.querySelector<HTMLIFrameElement>(`iframe[name="${iframeName}"]`);
+    if (!iframe) {
+      iframe = document.createElement('iframe');
+      iframe.name = iframeName;
+      iframe.style.display = 'none';
+      document.body.appendChild(iframe);
     }
+
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = `https://formsubmit.co/${REPORT_EMAIL}`;
+    form.target = iframeName;
+    form.style.display = 'none';
+
+    const fields: Record<string, string> = {
+      _subject: subject,
+      _template: 'table',
+      _captcha: 'false',
+      typ: reportReason,
+      slovo: reportEntry ? `${reportEntry.word} (${reportEntry.pos})` : 'Všeobecné hlásenie',
+      preklad: reportEntry?.meaning ?? '-',
+      veta: reportEntry?.example || '-',
+      poznamka: reportNote.trim() || '-',
+    };
+
+    for (const [key, value] of Object.entries(fields)) {
+      const input = document.createElement('input');
+      input.type = 'hidden';
+      input.name = key;
+      input.value = value;
+      form.appendChild(input);
+    }
+
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      form.remove();
+      setReportSending(false);
+      setReportSent(true);
+    };
+
+    iframe.onload = finish;
+    document.body.appendChild(form);
+    form.submit();
+
+    // Fallback timeout in case iframe onload is suppressed cross-origin
+    setTimeout(finish, 1500);
   };
 
   const buildMailtoHref = () => {
