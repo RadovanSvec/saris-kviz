@@ -11,7 +11,7 @@ const buildTime = now.toLocaleString('sk-SK', {
 });
 
 export default defineConfig({
-  base: './',
+  base: '/saris-kviz/',
   plugins: [react()],
   define: {
     __APP_VERSION__: JSON.stringify('1.2.2'),
