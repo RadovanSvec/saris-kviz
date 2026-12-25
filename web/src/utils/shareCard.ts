@@ -145,7 +145,7 @@ export async function generateShareCardFile(
   // Bottom URL
   ctx.fillStyle = '#6E645C';
   ctx.font = '500 24px "Plus Jakarta Sans", system-ui, sans-serif';
-  ctx.fillText('radovansvec.github.io/saris-kviz', 540, 1275);
+  ctx.fillText('sariskviz.agregat.cc', 540, 1275);
 
   const blob = await new Promise<Blob | null>((resolve) =>
     canvas.toBlob(resolve, 'image/png')

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'saris-kviz-v2';
+const CACHE_NAME = 'saris-kviz-v3';
 const CORE_ASSETS = [
   './',
   './index.html',
